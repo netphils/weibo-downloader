@@ -17,6 +17,51 @@ let running = false;
 let btnEl: HTMLElement | null = null;
 const processedIds = new Set<string>();
 
+let hiddenAt: number | null = null;
+let pausedTotal = 0;
+
+interface ActiveTimer {
+  wallStart: number;
+  pausedAtStart: number;
+}
+
+function markHidden(): void {
+  if (hiddenAt === null) {
+    hiddenAt = Date.now();
+  }
+}
+
+function handlePageResume(): void {
+  if (hiddenAt === null) return;
+  pausedTotal += Date.now() - hiddenAt;
+  hiddenAt = null;
+  if (running) {
+    logger.info('页面恢复，继续自动下载');
+    window.scrollTo(0, document.documentElement.scrollHeight);
+  }
+}
+
+function syncPauseStateFromVisibility(): void {
+  if (document.visibilityState === 'hidden') {
+    markHidden();
+  } else {
+    handlePageResume();
+  }
+}
+
+function getTotalPausedMs(): number {
+  const currentHidden = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+  return pausedTotal + currentHidden;
+}
+
+function startActiveTimer(): ActiveTimer {
+  return { wallStart: Date.now(), pausedAtStart: getTotalPausedMs() };
+}
+
+function getActiveElapsed(timer: ActiveTimer): number {
+  return Date.now() - timer.wallStart - (getTotalPausedMs() - timer.pausedAtStart);
+}
+
 function createButton(): HTMLElement {
   const btn = document.createElement('button');
   btn.id = DOM_IDS.AUTO_DOWNLOAD_BTN;
@@ -81,8 +126,8 @@ function findNextCard(): CardEntry | null {
 }
 
 async function waitForDownloadDone(btn: HTMLElement): Promise<void> {
-  const startTime = Date.now();
-  while (Date.now() - startTime < TIMEOUTS.AUTO_DOWNLOAD_DONE_WAIT) {
+  const timer = startActiveTimer();
+  while (getActiveElapsed(timer) < TIMEOUTS.AUTO_DOWNLOAD_DONE_WAIT) {
     if (!running) return;
     const text = btn.textContent;
     if (text === DOWNLOAD_STATE.DONE || text === DOWNLOAD_STATE.ERROR) {
@@ -93,11 +138,11 @@ async function waitForDownloadDone(btn: HTMLElement): Promise<void> {
 }
 
 async function scrollAndWaitForNewCards(): Promise<boolean> {
-  const startTime = Date.now();
+  const timer = startActiveTimer();
   let prevHeight = document.documentElement.scrollHeight;
-  let lastProgressTime = startTime;
+  let lastProgressElapsed = getActiveElapsed(timer);
 
-  while (Date.now() - startTime < TIMEOUTS.AUTO_DOWNLOAD_SCROLL_TIMEOUT) {
+  while (getActiveElapsed(timer) < TIMEOUTS.AUTO_DOWNLOAD_SCROLL_TIMEOUT) {
     if (!running) return false;
 
     window.scrollTo(0, document.documentElement.scrollHeight);
@@ -112,14 +157,16 @@ async function scrollAndWaitForNewCards(): Promise<boolean> {
     if (Math.abs(height - prevHeight) > 1) {
       // Page height changed (new content or lazy-loaded media), keep chasing the bottom
       prevHeight = height;
-      lastProgressTime = Date.now();
+      lastProgressElapsed = getActiveElapsed(timer);
       continue;
     }
 
     // Only conclude there are no more cards when the page has stayed idle for a while.
-    // Background/minimized pages load lazily much slower than focused ones.
+    // Hidden/frozen time is excluded so a freeze does not expire the wait; on resume
+    // the scroll loop continues and re-triggers lazy loading.
+    const elapsed = getActiveElapsed(timer);
     const atBottom = window.innerHeight + window.scrollY >= height - 10;
-    if (atBottom && Date.now() - lastProgressTime >= TIMEOUTS.AUTO_DOWNLOAD_SCROLL_IDLE_TIMEOUT) {
+    if (atBottom && elapsed - lastProgressElapsed >= TIMEOUTS.AUTO_DOWNLOAD_SCROLL_IDLE_TIMEOUT) {
       return false;
     }
   }
@@ -196,5 +243,9 @@ function stopAutoDownload(): void {
 }
 
 export function initAutoDownload(): void {
+  document.addEventListener('visibilitychange', syncPauseStateFromVisibility);
+  document.addEventListener('freeze', markHidden);
+  document.addEventListener('resume', handlePageResume);
+  syncPauseStateFromVisibility();
   btnEl = createButton();
 }
