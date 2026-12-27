@@ -105,32 +105,31 @@ async function waitForDownloadDone(btn: HTMLElement): Promise<void> {
 async function scrollAndWaitForNewCards(): Promise<boolean> {
   const startTime = Date.now();
   let prevHeight = document.documentElement.scrollHeight;
+  let lastProgressTime = startTime;
 
   while (Date.now() - startTime < TIMEOUTS.AUTO_DOWNLOAD_SCROLL_TIMEOUT) {
     if (!running) return false;
 
     window.scrollTo(0, document.documentElement.scrollHeight);
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, TIMEOUTS.AUTO_DOWNLOAD_POLL_INTERVAL));
+    if (!running) return false;
 
     // Check if any unprocessed cards appeared
     const next = findNextCard();
     if (next) return true;
 
-    // Check if scrolled to the bottom
-    const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 10;
-    if (atBottom) {
-      // Wait a bit more for lazy loading
-      await new Promise((r) => setTimeout(r, 2000));
-      const finalNext = findNextCard();
-      if (finalNext) return true;
+    const height = document.documentElement.scrollHeight;
+    if (Math.abs(height - prevHeight) > 1) {
+      // Page height changed (new content or lazy-loaded media), keep chasing the bottom
+      prevHeight = height;
+      lastProgressTime = Date.now();
+      continue;
+    }
 
-      // Check if page height changed (new content loaded)
-      const newHeight = document.documentElement.scrollHeight;
-      if (newHeight > prevHeight) {
-        prevHeight = newHeight;
-        continue;
-      }
-
+    // Only conclude there are no more cards when the page has stayed idle for a while.
+    // Background/minimized pages load lazily much slower than focused ones.
+    const atBottom = window.innerHeight + window.scrollY >= height - 10;
+    if (atBottom && Date.now() - lastProgressTime >= TIMEOUTS.AUTO_DOWNLOAD_SCROLL_IDLE_TIMEOUT) {
       return false;
     }
   }
