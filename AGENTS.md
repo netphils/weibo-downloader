@@ -117,6 +117,14 @@ npm run test:coverage  # 生成覆盖率报告
 - 不在业务代码中直接操作 DOM，统一使用 `src/utils/dom.ts` 的封装函数
 - 敏感信息（token、密钥等）不硬编码，通过 `GM.getValue` 存储在用户脚本存储中
 
+## 已知问题
+
+### Chrome 后台标签页冻结
+- 实测 Chrome 158：标签页变为隐藏（切换标签、窗口最小化等）后约 0.1 秒内触发 `freeze` 事件，页面 JS 定时器与回调全部暂停，直到恢复可见才触发 `resume`。
+- 隐藏但未冻结时（如页面正在播放音频），JS 定时器会被限流到约 1 秒一次，`requestAnimationFrame` 停止，页面不渲染。
+- CDP 调用（browse 的 `eval`、`snapshot` 等）会临时唤醒页面，容易掩盖冻结现象；复现问题需用真实 UI 点击启动后最小化窗口，期间不要调用这些工具。browse 打开的标签页可用 `keepVisible: true` 保持前台。
+- 自动下载已通过监听 `visibilitychange`/`freeze`/`resume` 并只累计页面可见时间来做冻结恢复；依赖页面懒加载的逻辑在隐藏状态下仍可能不触发。
+
 ## 同步与提交时机
 
 ```text
