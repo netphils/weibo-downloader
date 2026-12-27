@@ -21,7 +21,7 @@ function createButton(): HTMLElement {
   const btn = document.createElement('button');
   btn.id = DOM_IDS.AUTO_DOWNLOAD_BTN;
   btn.textContent = '自动下载';
-  btn.title = '从最后一个已完成卡片开始自动下载';
+  btn.title = '自动下载所有未处理的卡片';
   btn.addEventListener('click', () => {
     if (running) {
       stopAutoDownload();
@@ -37,7 +37,7 @@ function setRunning(state: boolean): void {
   running = state;
   if (btnEl) {
     btnEl.textContent = state ? '停止' : '自动下载';
-    btnEl.title = state ? '停止自动下载' : '从最后一个已完成卡片开始自动下载';
+    btnEl.title = state ? '停止自动下载' : '自动下载所有未处理的卡片';
     btnEl.classList.toggle('gm-weibo-dl-auto-active', state);
   }
 }
@@ -72,19 +72,9 @@ function isCardProcessed(card: CardEntry): boolean {
 
 function findNextCard(): CardEntry | null {
   const cards = getVisibleCards();
-
-  let lastProcessedIdx = -1;
-  for (let i = cards.length - 1; i >= 0; i--) {
-    if (isCardProcessed(cards[i])) {
-      lastProcessedIdx = i;
-      break;
-    }
-  }
-
-  const startIdx = lastProcessedIdx >= 0 ? lastProcessedIdx + 1 : 0;
-  for (let i = startIdx; i < cards.length; i++) {
-    if (!processedIds.has(cards[i].id)) {
-      return cards[i];
+  for (const card of cards) {
+    if (!isCardProcessed(card)) {
+      return card;
     }
   }
   return null;
